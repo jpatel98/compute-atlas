@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const a=JSON.parse(fs.readFileSync('public/models/model-audit.json','utf8'));
+for(const [key,n] of Object.entries({'Compute tray front':18,'NVLink switch tray':9,'Management TOR switch':2,'Power shelf':8,'Power supply':48,'Grace CPU cold plate':2}))assert.equal(a.Rack[key],n,key);
+assert.equal(a.Rack['Blackwell GPU cold plate']+1,4,'Three covered GPUs and one nested exposed package');
+assert.equal(a.Blackwell['Blackwell compute die'],2);
+assert.equal(a.Blackwell['HBM3e memory stack']+1,8,'Seven stacks and one nested detailed stack');
+assert.equal(a.Memory['DRAM layer'],8);
+for(const key of ['Wordline gate','Bitline','Storage node electrode','Capacitor dielectric','Capacitor common plate'])assert.equal(a.Transistor[key],1,key);
+assert.equal(a.Silicon['Tetrahedral bond'],4);
+console.log('PASS: reference component counts, eight-layer HBM, 1T1C DRAM structure and tetrahedral coordination.');

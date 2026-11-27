@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { chromium } from '@playwright/test';
+import fs from 'node:fs';
+import { blocked, movePlayer, verticalStep, occluded } from '../src/game/physics.js';
+const mock={size:[20,20],colliders:[{x:0,z:0,w:2,d:2,bottom:0,top:4}]};
+assert(blocked(mock,0,0,0));assert(!blocked(mock,4,4,0));const p={x:0,y:1.68,z:3};movePlayer(mock,p,0,-9);assert(p.z>=1.25,'Swept collision prevents tunneling');
+const landing={x:0,y:6.68,z:0};const step=verticalStep(mock,landing,-8,.4);assert(step.grounded);assert.equal(landing.y,5.68);assert(occluded(mock,{x:0,y:1,z:3},{x:0,y:1,z:-3}));assert(!occluded(mock,{x:4,y:1,z:3},{x:4,y:1,z:-3}));
+fs.mkdirSync('artifacts/game',{recursive:true});
+const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-webgl','--use-angle=metal']});
+const page=await browser.newPage({viewport:{width:1440,height:960}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+await page.goto('http://localhost:5173');await page.waitForSelector('body[data-ready=true]');await page.screenshot({path:'artifacts/game/00-menu.png'});
+await page.locator('#start').click();await page.waitForTimeout(400);
+// Remove pointer capture for deterministic keyboard tests without pausing the game.
+await page.evaluate(()=>{window.__gameTest.place([0,1.68,19]);});
+await page.keyboard.down('KeyW');await page.waitForTimeout(650);await page.keyboard.up('KeyW');
+assert((await page.evaluate(()=>window.__gameState.position))[2]<18,'W moves forward');
+await page.screenshot({path:'artifacts/game/01-facility.png'});
+await page.evaluate(()=>window.__gameTest.place([-4.8,1.68,6.9],0,0));await page.waitForTimeout(200);
+assert(await page.evaluate(()=>window.__gameTest.worlds.every(w=>{let finite=true;w.group.traverse(o=>{if(o.isInstancedMesh)finite&&=Array.from(o.instanceMatrix.array).every(Number.isFinite)});return finite})), 'Every rendered instance transform is finite');
+assert.equal(await page.evaluate(()=>window.__gameState.nearest),'door-A–03');await page.keyboard.press('KeyE');await page.waitForTimeout(500);
+await page.evaluate(()=>window.__gameTest.place([-4.8,1.68,6.8],0,0));await page.waitForTimeout(200);
+assert.equal(await page.evaluate(()=>window.__gameState.nearest),'tray');await page.keyboard.press('KeyE');await page.waitForTimeout(1000);
+assert(await page.evaluate(()=>window.__gameState.canShrink),'Open tray unlocks descent');await page.screenshot({path:'artifacts/game/01-open-tray.png'});
+await page.keyboard.press('KeyX');await page.waitForTimeout(2800);assert.equal(await page.evaluate(()=>window.__gameState.level),1);
+await page.screenshot({path:'artifacts/game/02-board.png'});
+await page.evaluate(()=>window.__gameTest.place([-20,1.68,-5],0,0));await page.waitForTimeout(250);
+assert.equal(await page.evaluate(()=>window.__gameState.nearest),'plate--20--12');await page.keyboard.press('KeyE');await page.waitForTimeout(1000);assert(await page.evaluate(()=>window.__gameState.canShrink));await page.keyboard.press('KeyX');await page.waitForTimeout(2800);assert.equal(await page.evaluate(()=>window.__gameState.level),2);
+await page.screenshot({path:'artifacts/game/03-gpu.png'});
+for(const [from,pos]of [[2,[28,1.68,25.5]],[3,[12,1.68,13]],[4,[21,1.68,23]]]){
+ await page.evaluate(p=>window.__gameTest.place(p),pos);await page.waitForTimeout(220);assert(await page.evaluate(()=>window.__gameState.canShrink),'Portal ready at level '+from);await page.keyboard.press('KeyX');await page.waitForTimeout(2800);assert.equal(await page.evaluate(()=>window.__gameState.level),from+1);await page.screenshot({path:`artifacts/game/0${from+2}-world.png`});
+}
+const before=await page.evaluate(()=>window.__gameState.position[1]);await page.keyboard.down('Space');await page.waitForTimeout(500);await page.keyboard.up('Space');assert((await page.evaluate(()=>window.__gameState.position[1]))>before+1,'Atomic flight ascends');
+assert.equal(await page.evaluate(()=>window.__gameTest.worlds[5].coordination),4,'Interior atom has four nearest bonds');
+await page.keyboard.press('KeyR');await page.waitForTimeout(2800);assert.equal(await page.evaluate(()=>window.__gameState.level),4);
+await page.evaluate(()=>window.__gameTest.place([-10,1.68,21],0,0));await page.waitForTimeout(220);assert.equal(await page.evaluate(()=>window.__gameState.nearest),'gate');await page.keyboard.press('KeyE');await page.waitForTimeout(1000);assert((await page.evaluate(()=>window.__gameState.charge))>.15);await page.keyboard.press('KeyE');await page.waitForTimeout(150);assert(!(await page.evaluate(()=>window.__gameState.gateOpen)));
+await page.keyboard.press('KeyM');await page.locator('#map-dialog[open]').waitFor();await page.screenshot({path:'artifacts/game/map.png'});assert.equal(await page.locator('#map-levels button:enabled').count(),6);
+await page.locator('#map-levels button').first().click();await page.waitForTimeout(300);assert.equal(await page.evaluate(()=>window.__gameState.level),0);
+await page.keyboard.press('KeyJ');await page.locator('#field-guide[open]').waitFor();assert((await page.locator('.discovery').count())>=4);await page.locator('#controls-tab').click();await page.locator('#sources-tab').click();await page.locator('[data-close=field-guide]').click();
+await page.reload();await page.waitForSelector('body[data-ready=true]');assert.equal(await page.evaluate(()=>window.__gameState.visited.length),6,'Progress survives reload');
+console.log('PASS: movement, collisions, doors, tray, lid, six nested scales, return, atomic flight, DRAM simulation, map, journal and local checkpoint persistence.');
+console.log('Errors',errors);assert.deepEqual(errors,[]);await browser.close();
